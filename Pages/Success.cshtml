@@ -1,0 +1,36 @@
+@page "{orderId:int}"
+@model FORK.Pages.SuccessModel
+@{
+    ViewData["Title"] = "Order Successful";
+}
+
+<div class="container py-5 mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8 col-lg-6 text-center">
+            
+            <div class="card border-0 shadow-lg p-5 rounded-4">
+                <div class="text-success mb-4">
+                    <i class="bi bi-check-circle-fill" style="font-size: 6rem;"></i>
+                </div>
+                
+                <h1 class="display-5 fw-bold text-dark mb-3">Order Received!</h1>
+                <p class="lead text-muted mb-4">
+                    Thank you for dining with FORK. 
+                    <br/>Your order is currently <strong>Pending</strong>.
+                </p>
+
+                <div class="bg-light p-4 rounded-3 mb-5 d-inline-block shadow-sm">
+                    <span class="text-uppercase text-secondary fw-bold" style="letter-spacing: 2px;">Order Number</span>
+                    <h2 class="display-4 fw-bold text-primary mb-0 mt-2">#@Model.OrderId</h2>
+                </div>
+
+                <div>
+                    <a asp-page="/Index" class="btn btn-outline-primary btn-lg rounded-pill px-5">
+                        <i class="bi bi-shop me-2"></i>Return to Menu
+                    </a>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
