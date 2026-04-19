@@ -1,5 +1,9 @@
 using System.Collections.Generic;
+using System.Text.Json;
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Http;
 using FORK.Models;
 using FORK.Repositories; 
 
@@ -22,6 +26,48 @@ namespace FORK.Pages
         {
             // Fetch the active, in-stock menu items when the page loads
             MenuItems = _menuItemRepository.GetActiveMenu();
+        }
+
+        public IActionResult OnPostAddToCart(int menuItemId)
+        {
+            // 1. Fetch item from database
+            var item = _menuItemRepository.GetMenuItemById(menuItemId);
+            if (item == null)
+            {
+                return RedirectToPage(); // Item not found or out of stock
+            }
+
+            // 2. Read current cart from Session
+            List<CartItem> cart = new List<CartItem>();
+            var cartJson = HttpContext.Session.GetString("Cart");
+            if (!string.IsNullOrEmpty(cartJson))
+            {
+                cart = JsonSerializer.Deserialize<List<CartItem>>(cartJson);
+            }
+
+            // 3. Add or Update cart item
+            var existingItem = cart.FirstOrDefault(c => c.MenuItemID == menuItemId);
+            if (existingItem != null)
+            {
+                existingItem.Quantity += 1;
+            }
+            else
+            {
+                cart.Add(new CartItem
+                {
+                    MenuItemID = item.MenuItemID,
+                    Name = item.Name,
+                    Price = item.Price,
+                    Quantity = 1
+                });
+            }
+
+            // 4. Save cart back to Session
+            var updatedCartJson = JsonSerializer.Serialize(cart);
+            HttpContext.Session.SetString("Cart", updatedCartJson);
+
+            // 5. Redirect back to Index page
+            return RedirectToPage();
         }
     }
 }

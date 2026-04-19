@@ -8,6 +8,15 @@ var builder = WebApplication.CreateBuilder(args);
 // Razor Pages servislerini sisteme ekliyoruz
 builder.Services.AddRazorPages();
 
+// Session Setup
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddSession(options =>
+{
+    options.IdleTimeout = TimeSpan.FromMinutes(30);
+    options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+});
+
 builder.Services.AddScoped<MenuItemRepository>();
 builder.Services.AddScoped<OrderRepository>();
 
@@ -24,6 +33,8 @@ app.UseHttpsRedirection();
 app.UseStaticFiles();
 
 app.UseRouting();
+
+app.UseSession();
 
 app.UseAuthorization();
 
