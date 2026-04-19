@@ -1,0 +1,75 @@
+@page
+@model FORK.Pages.CartModel
+@{
+    ViewData["Title"] = "Your Cart";
+}
+
+<div class="container py-5">
+    <h1 class="display-4 fw-bold mb-5 text-center text-dark">Review Your Order</h1>
+
+    @if (Model.CartItems == null || !Model.CartItems.Any())
+    {
+        <div class="alert alert-secondary text-center shadow-sm py-5 mx-auto" style="max-width: 600px;" role="alert">
+            <i class="bi bi-cart-x display-1 d-block mb-4 text-muted"></i>
+            <h4 class="alert-heading fw-bold">Your cart is feeling a little light!</h4>
+            <p class="mb-4">It looks like you haven't added anything to your order yet.</p>
+            <a asp-page="/Index" class="btn btn-primary btn-lg rounded-pill px-5 shadow-sm">
+                <i class="bi bi-list me-2"></i>Back to Menu
+            </a>
+        </div>
+    }
+    else
+    {
+        <div class="row justify-content-center">
+            <div class="col-lg-10">
+                <div class="card shadow-sm border-0 mb-4 rounded-4 overflow-hidden">
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0 align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th scope="col" class="py-3 px-4 text-secondary text-uppercase" style="font-size: 0.85rem;">Item Name</th>
+                                        <th scope="col" class="py-3 text-secondary text-uppercase text-center" style="font-size: 0.85rem;">Price</th>
+                                        <th scope="col" class="py-3 text-secondary text-uppercase text-center" style="font-size: 0.85rem;">Quantity</th>
+                                        <th scope="col" class="py-3 px-4 text-secondary text-uppercase text-end" style="font-size: 0.85rem;">Subtotal</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var item in Model.CartItems)
+                                    {
+                                        <tr>
+                                            <td class="px-4 py-4 fw-bold text-dark fs-5">@item.Name</td>
+                                            <td class="text-center text-muted">@item.Price.ToString("C")</td>
+                                            <td class="text-center">
+                                                <span class="badge bg-secondary rounded-pill px-3 py-2 fs-6">@item.Quantity</span>
+                                            </td>
+                                            <td class="px-4 text-end fw-bold text-dark fs-5">@((item.Price * item.Quantity).ToString("C"))</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    
+                    <div class="card-footer bg-light border-top-0 d-flex justify-content-between align-items-center px-4 py-4">
+                        <a asp-page="/Index" class="btn btn-outline-secondary rounded-pill px-4">
+                            <i class="bi bi-arrow-left me-2"></i>Add More Items
+                        </a>
+                        
+                        <div class="d-flex align-items-baseline">
+                            <span class="text-uppercase text-muted fw-bold me-3" style="letter-spacing: 1px; font-size: 0.85rem;">Grand Total</span>
+                            <span class="display-6 fw-bold text-success">@Model.GrandTotal.ToString("C")</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Checkout Button Form -->
+                <form method="post" asp-page-handler="Checkout" class="text-end">
+                    <button type="submit" class="btn btn-success btn-lg px-5 py-3 rounded-pill shadow-sm fs-5 fw-bold">
+                        <i class="bi bi-check-circle-fill me-2 bg-transparent"></i>Confirm & Checkout
+                    </button>
+                </form>
+            </div>
+        </div>
+    }
+</div>

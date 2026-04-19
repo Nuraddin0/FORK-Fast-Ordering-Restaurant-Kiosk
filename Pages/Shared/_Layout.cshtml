@@ -46,15 +46,17 @@
                                     }
                                 }
                             }
-                            <a class="nav-link text-white position-relative mt-1 me-2" href="#" title="View Cart">
-                                <i class="bi bi-cart3 fs-5"></i>
-                                @if (cartCount > 0)
-                                {
-                                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size: 0.65rem;">
-                                        @cartCount
-                                        <span class="visually-hidden">items in cart</span>
-                                    </span>
-                                }
+                            <a class="nav-link text-white" asp-area="" asp-page="/Cart" title="View Cart">
+                                <span class="position-relative d-inline-block">
+                                    <i class="bi bi-cart3 fs-5"></i>
+                                    @if (cartCount > 0)
+                                    {
+                                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-light" style="font-size: 0.65rem;">
+                                            @cartCount
+                                            <span class="visually-hidden">items in cart</span>
+                                        </span>
+                                    }
+                                </span>
                             </a>
                         </li>
                     </ul>
