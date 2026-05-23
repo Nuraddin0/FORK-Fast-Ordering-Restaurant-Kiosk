@@ -10,6 +10,14 @@
         <p class="lead text-muted">Tap to add your favorites to the cart!</p>
     </div>
 
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm text-center" role="alert">
+            <strong>Oops!</strong> @TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+
     @if (Model.MenuItems == null || Model.MenuItems.Count == 0)
     {
         <div class="alert alert-warning text-center" role="alert">
@@ -44,12 +52,11 @@
                             }
 
                             <!-- Add to Cart Form -->
-                            <form method="post" asp-page-handler="AddToCart" class="mt-auto">
-                                <input type="hidden" name="menuItemId" value="@item.MenuItemID" />
-                                <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+                            <div class="mt-auto">
+                                <button type="button" class="btn btn-primary w-100 py-2 fw-semibold btn-add-to-cart" data-item-id="@item.MenuItemID" data-item-name="@item.Name">
                                     <i class="bi bi-cart-plus me-2"></i>Add to Cart
                                 </button>
-                            </form>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -57,3 +64,106 @@
         </div>
     }
 </div>
+
+<!-- Customization Modal -->
+<div class="modal fade" id="customizationModal" tabindex="-1" aria-labelledby="customizationModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post" asp-page-handler="AddToCart">
+                <div class="modal-header bg-light">
+                    <h5 class="modal-title fw-bold text-dark" id="customizationModalLabel">Customize Item</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <input type="hidden" name="menuItemId" id="modalMenuItemId" />
+
+                    <p class="text-muted mb-3">Choose any modifications for your order:</p>
+
+                    <div id="customizationOptionsContainer">
+                        <!-- Dynamic checkboxes will be inserted here via JavaScript -->
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-light">
+                    <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-bold">Confirm Add to Cart</button>
+                </div>
+            </form>
+        </div>
+    }
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        document.addEventListener("DOMContentLoaded", function () {
+            const addButtons = document.querySelectorAll('.btn-add-to-cart');
+            const customizationModalEl = document.getElementById('customizationModal');
+            // Since this runs before full initialization or on back/forward, make sure we only construct once
+            let customizationModal = bootstrap.Modal.getInstance(customizationModalEl);
+            if (!customizationModal) {
+                customizationModal = new bootstrap.Modal(customizationModalEl);
+            }
+
+            const modalTitle = document.getElementById('customizationModalLabel');
+            const modalMenuItemId = document.getElementById('modalMenuItemId');
+            const optionsContainer = document.getElementById('customizationOptionsContainer');
+
+            addButtons.forEach(btn => {
+                btn.addEventListener('click', function () {
+                    const itemId = this.getAttribute('data-item-id');
+                    const itemName = this.getAttribute('data-item-name');
+
+                    // Update modal standard values
+                    modalTitle.textContent = `Customize ${itemName}`;
+                    modalMenuItemId.value = itemId;
+
+                    // Show loading spinner
+                    optionsContainer.innerHTML = `
+                        <div class="text-center my-4">
+                            <div class="spinner-border text-primary" role="status">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                        </div>
+                    `;
+
+                    // Pop open the modal visually
+                    customizationModal.show();
+
+                    // Fetch the API endpoint (Task 1)
+                    fetch(`?handler=ItemDetails&id=${itemId}`)
+                        .then(response => response.json())
+                        .then(data => {
+                            optionsContainer.innerHTML = ''; // clear loading state
+
+                            // Check if the endpoint returned allowedOptions
+                            if (data && data.allowedOptions && data.allowedOptions.length > 0) {
+                                data.allowedOptions.forEach(opt => {
+                                    // Make standard Bootstrap form-check string for checkboxes
+                                    const html = `
+                                        <div class="form-check form-switch mb-3 fs-5">
+                                            <input class="form-check-input" type="checkbox" name="selectedFlags" value="${opt.optionName}" id="opt_${opt.optionID}">
+                                            <label class="form-check-label ms-2" for="opt_${opt.optionID}">
+                                                ${opt.optionName}
+                                            </label>
+                                        </div>
+                                    `;
+                                    optionsContainer.insertAdjacentHTML('beforeend', html);
+                                });
+                            } else {
+                                // Empty state if no options attached to this MenuItem
+                                optionsContainer.innerHTML = '<p class="text-muted fst-italic mb-0">No customizations available for this item.</p>';
+                            }
+                        })
+                        .catch(error => {
+                            console.error('Error fetching data:', error);
+                            optionsContainer.innerHTML = `
+                                <div class="alert alert-danger" role="alert">
+                                    <i class="bi bi-exclamation-triangle-fill me-2"></i>Failed to load options. You can still add to cart without them.
+                                </div>
+                            `;
+                        });
+                });
+            });
+        });
+    </script>
+}

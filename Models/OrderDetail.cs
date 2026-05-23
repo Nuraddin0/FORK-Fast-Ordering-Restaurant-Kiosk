@@ -19,5 +19,7 @@
         /// JSON or comma-separated string for special requests (e.g., "No Onions", "Extra Sauce")
         /// </summary>
         public string CustomizationFlags { get; set; }
+
+        public string ItemName { get; set; }
     }
 }

@@ -1,4 +1,6 @@
-﻿namespace FORK.Models
+﻿using System.Collections.Generic;
+
+namespace FORK.Models
 {
     /// <summary>
     /// Represents an item available on the restaurant's menu.
@@ -16,5 +18,7 @@
         /// Used for soft-deletes. If false, the item should not be shown on the menu.
         /// </summary>
         public bool IsActive { get; set; }
+
+        public List<CustomizationOption> AllowedOptions { get; set; } = new List<CustomizationOption>();
     }
 }

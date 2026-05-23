@@ -1,0 +1,214 @@
+@page
+@model FORK.Pages.KDSModel
+@{
+    Layout = null;
+}
+
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KDS - Kitchen Display System</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <style>
+        body { background-color: #121212; color: #fff; }
+        .kds-card { min-height: 250px; }
+        .customization-text { color: #ffc107 !important; font-weight: bold; }
+    </style>
+</head>
+<body class="container-fluid min-vh-100 pt-3 pb-5">
+    
+    @Html.AntiForgeryToken()
+
+    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom border-secondary pb-3">
+        <h1 class="fw-bold m-0"><i class="bi bi-display me-2"></i>Kitchen Display System</h1>
+        <div>
+            <span class="badge bg-secondary fs-6 me-3" id="lastUpdatedBadge">Last Updated: Just now</span>
+            <a href="/Index" class="btn btn-outline-light btn-sm"><i class="bi bi-arrow-left"></i> Exit KDS</a>
+        </div>
+    </div>
+
+    <!-- Active Orders Board -->
+    <div class="row g-4" id="kdsBoard">
+        <!-- Pending Orders Column -->
+        <div class="col-md-6 border-end border-secondary">
+            <h3 class="text-danger fw-bold mb-3 border-bottom border-danger pb-2 sticky-top bg-dark py-2" style="z-index: 1020;">Pending Orders</h3>
+            <div id="pendingBoard" class="row">
+                <div class="col-12 text-center text-muted py-5 kds-initial-loader">
+                    <div class="spinner-border" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Preparing Orders Column -->
+        <div class="col-md-6">
+            <h3 class="text-warning fw-bold mb-3 border-bottom border-warning pb-2 sticky-top bg-dark py-2" style="z-index: 1020;">Preparing Orders</h3>
+            <div id="preparingBoard" class="row">
+                <div class="col-12 text-center text-muted py-5 kds-initial-loader">
+                    <div class="spinner-border" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
+    
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const board = document.getElementById('kdsBoard');
+            const token = document.querySelector('input[name="__RequestVerificationToken"]').value;
+            
+            function fetchActiveOrders() {
+                fetch('?handler=ActiveOrders')
+                    .then(response => response.json())
+                    .then(orders => {
+                        renderBoard(orders);
+                        document.getElementById('lastUpdatedBadge').textContent = 'Last Updated: ' + new Date().toLocaleTimeString();
+                    })
+                    .catch(err => console.error("KDS Fetch Error:", err));
+            }
+
+            function renderBoard(orders) {
+                const pendingBoard = document.getElementById('pendingBoard');
+                const preparingBoard = document.getElementById('preparingBoard');
+
+                pendingBoard.innerHTML = '';
+                preparingBoard.innerHTML = '';
+
+                if (orders.length === 0) {
+                    pendingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No pending orders.</p></div>';
+                    preparingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No preparing orders.</p></div>';
+                    return;
+                }
+
+                let pendingCount = 0;
+                let preparingCount = 0;
+
+                orders.forEach(order => {
+                    // Determine styling based on status
+                    let headerClass = order.currentState === 'Pending' ? 'bg-danger text-white' : 'bg-warning text-dark';
+                    let btnText = order.currentState === 'Pending' ? 'Start Preparing' : 'Mark Completed';
+                    let targetState = order.currentState === 'Pending' ? 'Preparing' : 'Completed';
+                    let btnClass = order.currentState === 'Pending' ? 'btn-warning text-dark' : 'btn-success';
+                    let iconClass = order.currentState === 'Pending' ? 'bi-fire' : 'bi-check-lg';
+
+                    // Generate items HTML
+                    let detailsHtml = '';
+                    if (order.details && order.details.length > 0) {
+                        order.details.forEach(detail => {
+                            let customHtml = detail.customizationFlags 
+                                ? `<div class="ms-3 small customization-text"><i class="bi bi-exclamation-triangle me-1"></i>${detail.customizationFlags}</div>` 
+                                : '';
+
+                            detailsHtml += `
+                                <div class="mb-2 pb-2 border-bottom border-secondary">
+                                    <div class="fs-5 d-flex justify-content-between">
+                                        <span><span class="badge bg-light text-dark me-2">${detail.quantity}x</span> ${detail.itemName}</span>
+                                    </div>
+                                    ${customHtml}
+                                </div>
+                            `;
+                        });
+                    }
+
+                    // Build Card
+                    let html = `
+                        <div class="col-12 col-xl-6 mb-3">
+                            <div class="card bg-dark border-secondary shadow kds-card d-flex flex-column h-100">
+                                <div class="card-header ${headerClass} d-flex justify-content-between align-items-center fw-bold fs-5">
+                                    <span>#${order.orderID}</span>
+                                    <span class="elapsed-time fw-bold" data-timestamp="${order.orderTimestamp}"><i class="bi bi-clock"></i> 00:00</span>
+                                </div>
+                                <div class="card-body bg-dark text-light overflow-auto">
+                                    ${detailsHtml}
+                                </div>
+                                <div class="card-footer border-secondary bg-dark text-end mt-auto">
+                                    <button class="btn ${btnClass} w-100 fw-bold py-2 btn-status-change" data-id="${order.orderID}" data-target-state="${targetState}">
+                                        <i class="bi ${iconClass} me-2"></i>${btnText}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+
+                    if (order.currentState === 'Pending') {
+                        pendingBoard.insertAdjacentHTML('beforeend', html);
+                        pendingCount++;
+                    } else if (order.currentState === 'Preparing') {
+                        preparingBoard.insertAdjacentHTML('beforeend', html);
+                        preparingCount++;
+                    }
+                });
+
+                if(pendingCount === 0) pendingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No pending orders.</p></div>';
+                if(preparingCount === 0) preparingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No preparing orders.</p></div>';
+
+                // Attach click handlers to the new buttons
+                document.querySelectorAll('.btn-status-change').forEach(btn => {
+                    btn.addEventListener('click', function() {
+                        const id = this.getAttribute('data-id');
+                        const target = this.getAttribute('data-target-state');
+                        changeOrderStatus(id, target);
+                    });
+                });
+            }
+
+            function changeOrderStatus(orderId, newState) {
+                const formData = new FormData();
+                formData.append('orderId', orderId);
+                formData.append('newState', newState);
+                formData.append('__RequestVerificationToken', token);
+
+                fetch('?handler=ChangeStatus', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(response => response.json())
+                .then(result => {
+                    if(result.success) {
+                        fetchActiveOrders(); // Immediately refresh board
+                    }
+                })
+                .catch(err => console.error("KDS Status Update Error:", err));
+            }
+
+            // Initial fetch
+            fetchActiveOrders();
+
+            // Polling every 5 seconds
+            setInterval(fetchActiveOrders, 5000);
+
+            // Timer update every 1 second
+            setInterval(() => {
+                const now = new Date();
+                document.querySelectorAll('.elapsed-time').forEach(el => {
+                    const timestampStr = el.getAttribute('data-timestamp');
+                    if (timestampStr) {
+                        // Ensure we treat the stored timestamp as UTC (SQL default SYSUTCDATETIME) if timezone isn't present
+                        let ts = timestampStr;
+                        if (!ts.endsWith('Z') && ts.indexOf('+') === -1) {
+                            ts += 'Z';
+                        }
+                        const orderTime = new Date(ts);
+                        const diffMs = now - orderTime;
+
+                        // Just in case time sync creates slight negative diffs
+                        if (diffMs >= 0) {
+                            const totalSeconds = Math.floor(diffMs / 1000);
+                            const m = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+                            const s = (totalSeconds % 60).toString().padStart(2, '0');
+                            el.innerHTML = `<i class="bi bi-clock"></i> ${m}:${s}`;
+                        }
+                    }
+                });
+            }, 1000);
+        });
+    </script>
+</body>
+</html>

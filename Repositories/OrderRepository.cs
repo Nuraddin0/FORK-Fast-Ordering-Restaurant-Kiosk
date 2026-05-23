@@ -102,5 +102,131 @@ namespace FORK.Repositories
                 }
             }
         }
-    }
-}
+            public List<Order> GetActiveOrders()
+            {
+                var dict = new Dictionary<int, Order>();
+
+                using (var connection = new SqlConnection(_connectionString))
+                {
+                    string query = @"
+                        SELECT o.OrderID, o.OrderTimestamp, o.TotalAmount, o.CurrentState, o.EstimatedWaitTime,
+                               od.OrderDetailID, od.MenuItemID, od.Quantity, od.UnitSnapshotPrice, od.CustomizationFlags,
+                               m.Name AS ItemName
+                        FROM Orders o
+                        INNER JOIN OrderDetails od ON o.OrderID = od.OrderID
+                        INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
+                        WHERE o.CurrentState IN ('Pending', 'Preparing')
+                        ORDER BY o.OrderTimestamp ASC";
+
+                    using (var command = new SqlCommand(query, connection))
+                    {
+                        connection.Open();
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                int orderId = reader.GetInt32(reader.GetOrdinal("OrderID"));
+
+                                if (!dict.TryGetValue(orderId, out var order))
+                                {
+                                    order = new Order
+                                    {
+                                        OrderID = orderId,
+                                        OrderTimestamp = reader.GetDateTime(reader.GetOrdinal("OrderTimestamp")),
+                                        TotalAmount = reader.GetDecimal(reader.GetOrdinal("TotalAmount")),
+                                        CurrentState = reader.GetString(reader.GetOrdinal("CurrentState")),
+                                        EstimatedWaitTime = reader.IsDBNull(reader.GetOrdinal("EstimatedWaitTime")) ? null : reader.GetInt32(reader.GetOrdinal("EstimatedWaitTime"))
+                                    };
+                                    dict.Add(orderId, order);
+                                }
+
+                                var detail = new OrderDetail
+                                {
+                                    OrderDetailID = reader.GetInt32(reader.GetOrdinal("OrderDetailID")),
+                                    OrderID = orderId,
+                                    MenuItemID = reader.GetInt32(reader.GetOrdinal("MenuItemID")),
+                                    Quantity = reader.GetInt32(reader.GetOrdinal("Quantity")),
+                                    UnitSnapshotPrice = reader.GetDecimal(reader.GetOrdinal("UnitSnapshotPrice")),
+                                    CustomizationFlags = reader.IsDBNull(reader.GetOrdinal("CustomizationFlags")) ? null : reader.GetString(reader.GetOrdinal("CustomizationFlags")),
+                                    ItemName = reader.GetString(reader.GetOrdinal("ItemName"))
+                                };
+
+                                order.Details.Add(detail);
+                            }
+                        }
+                    }
+                }
+
+                return new List<Order>(dict.Values);
+            }
+
+                    public void UpdateOrderStatus(int orderId, string newState)
+                    {
+                        using (var connection = new SqlConnection(_connectionString))
+                        {
+                            string query = "UPDATE Orders SET CurrentState = @State WHERE OrderID = @OrderID";
+                            using (var command = new SqlCommand(query, connection))
+                            {
+                                command.Parameters.AddWithValue("@State", newState);
+                                command.Parameters.AddWithValue("@OrderID", orderId);
+                                connection.Open();
+                                command.ExecuteNonQuery();
+                            }
+                        }
+                    }
+
+                            public DashboardStats GetDashboardStats()
+                            {
+                                var stats = new DashboardStats();
+
+                                using (var connection = new SqlConnection(_connectionString))
+                                {
+                                    connection.Open();
+
+                                    // 1) & 2) TotalRevenue and TotalOrders
+                                    string statsQuery = @"
+                                        SELECT ISNULL(SUM(TotalAmount), 0) AS Revenue, COUNT(OrderID) AS OrderCount
+                                        FROM Orders
+                                        WHERE CAST(OrderTimestamp AS DATE) = CAST(GETUTCDATE() AS DATE) 
+                                        AND CurrentState IN ('Pending', 'Preparing', 'Completed', 'Ready')";
+
+                                    using (var command = new SqlCommand(statsQuery, connection))
+                                    {
+                                        using (var reader = command.ExecuteReader())
+                                        {
+                                            if (reader.Read())
+                                            {
+                                                stats.TotalRevenue = reader.GetDecimal(reader.GetOrdinal("Revenue"));
+                                                stats.TotalOrders = reader.GetInt32(reader.GetOrdinal("OrderCount"));
+                                            }
+                                        }
+                                    }
+
+                                    // 3) Top 3 Selling Items
+                                    string topProductsQuery = @"
+                                        SELECT TOP 3 m.Name, SUM(od.Quantity) AS TotalQty
+                                        FROM OrderDetails od
+                                        INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
+                                        GROUP BY m.Name
+                                        ORDER BY SUM(od.Quantity) DESC";
+
+                                    using (var command = new SqlCommand(topProductsQuery, connection))
+                                    {
+                                        using (var reader = command.ExecuteReader())
+                                        {
+                                            while (reader.Read())
+                                            {
+                                                stats.TopProducts.Add(new TopProduct
+                                                {
+                                                    Name = reader.GetString(reader.GetOrdinal("Name")),
+                                                    TotalQty = reader.GetInt32(reader.GetOrdinal("TotalQty"))
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+
+                                return stats;
+                            }
+                        }
+                    }

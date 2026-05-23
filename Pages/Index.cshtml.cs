@@ -28,7 +28,17 @@ namespace FORK.Pages
             MenuItems = _menuItemRepository.GetActiveMenu();
         }
 
-        public IActionResult OnPostAddToCart(int menuItemId)
+        public IActionResult OnGetItemDetails(int id)
+        {
+            var item = _menuItemRepository.GetMenuItemWithOptions(id);
+            if (item == null)
+            {
+                return NotFound();
+            }
+            return new JsonResult(item);
+        }
+
+        public IActionResult OnPostAddToCart(int menuItemId, List<string> selectedFlags)
         {
             // 1. Fetch item from database
             var item = _menuItemRepository.GetMenuItemById(menuItemId);
@@ -45,8 +55,21 @@ namespace FORK.Pages
                 cart = JsonSerializer.Deserialize<List<CartItem>>(cartJson);
             }
 
+            string flagsToSave = selectedFlags != null && selectedFlags.Any() ? string.Join(", ", selectedFlags) : null;
+
+            // Check if adding this item exceeds available stock
+            // Note: We check stock globally for the item, but group cart items that share identical flags
+            int totalCurrentQuantityInCart = cart.Where(c => c.MenuItemID == menuItemId).Sum(c => c.Quantity);
+
+            if ((totalCurrentQuantityInCart + 1) > item.CurrentStockQuantity)
+            {
+                TempData["ErrorMessage"] = $"Sorry, we only have {item.CurrentStockQuantity} of {item.Name} left!";
+                return RedirectToPage();
+            }
+
+            var existingItem = cart.FirstOrDefault(c => c.MenuItemID == menuItemId && c.CustomizationFlags == flagsToSave);
+
             // 3. Add or Update cart item
-            var existingItem = cart.FirstOrDefault(c => c.MenuItemID == menuItemId);
             if (existingItem != null)
             {
                 existingItem.Quantity += 1;
@@ -58,7 +81,8 @@ namespace FORK.Pages
                     MenuItemID = item.MenuItemID,
                     Name = item.Name,
                     Price = item.Price,
-                    Quantity = 1
+                    Quantity = 1,
+                    CustomizationFlags = flagsToSave
                 });
             }
 

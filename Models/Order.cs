@@ -1,4 +1,7 @@
-﻿namespace FORK.Models
+﻿using System;
+using System.Collections.Generic;
+
+namespace FORK.Models
 {
     /// <summary>
     /// Represents a master order record.
@@ -18,5 +21,7 @@
         /// Wait time in minutes
         /// </summary>
         public int? EstimatedWaitTime { get; set; }
+
+        public List<OrderDetail> Details { get; set; } = new List<OrderDetail>();
     }
 }

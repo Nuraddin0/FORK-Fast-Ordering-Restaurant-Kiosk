@@ -1,0 +1,149 @@
+@page
+@model FORK.Pages.Manager.MenuModel
+@{
+    Layout = "_ManagerLayout";
+    ViewData["Title"] = "Menu & Stock";
+}
+
+<div class="container pb-5">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="display-5 fw-bold text-dark m-0">Menu & Stock Management</h1>
+    </div>
+
+    <!-- Menu Table -->
+    <div class="card shadow-sm border-0 rounded-4">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="px-4 py-3 text-uppercase text-secondary" style="font-size: 0.85rem;">ID</th>
+                            <th class="py-3 text-uppercase text-secondary" style="font-size: 0.85rem;">Name</th>
+                            <th class="py-3 text-uppercase text-secondary text-end" style="font-size: 0.85rem;">Price</th>
+                            <th class="py-3 text-uppercase text-secondary text-end" style="font-size: 0.85rem;">Stock</th>
+                            <th class="py-3 text-uppercase text-secondary text-center" style="font-size: 0.85rem;">Status</th>
+                            <th class="px-4 py-3 text-uppercase text-secondary text-center" style="font-size: 0.85rem;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.MenuItems != null && Model.MenuItems.Count > 0)
+                        {
+                            foreach (var item in Model.MenuItems)
+                            {
+                                <tr>
+                                    <td class="px-4 text-muted fw-bold">#@item.MenuItemID</td>
+                                    <td class="fw-bold fs-5 text-dark">@item.Name</td>
+                                    <td class="text-end text-success fw-bold">@item.Price.ToString("C")</td>
+                                    <td class="text-end">
+                                        <span class="badge @(item.CurrentStockQuantity > 10 ? "bg-secondary" : item.CurrentStockQuantity > 0 ? "bg-warning text-dark" : "bg-danger") rounded-pill px-3 py-2 fs-6">
+                                            @item.CurrentStockQuantity
+                                        </span>
+                                    </td>
+                                    <td class="text-center">
+                                        @if (item.IsActive)
+                                        {
+                                            <span class="badge bg-success rounded-pill px-3 py-2">Active</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-danger rounded-pill px-3 py-2">Hidden</span>
+                                        }
+                                    </td>
+                                    <td class="text-center px-4">
+                                        <button class="btn btn-outline-primary btn-sm rounded-pill px-3 btn-edit-item"
+                                                data-bs-toggle="modal" 
+                                                data-bs-target="#editItemModal"
+                                                data-id="@item.MenuItemID"
+                                                data-name="@item.Name"
+                                                data-price="@item.Price"
+                                                data-stock="@item.CurrentStockQuantity"
+                                                data-isactive="@item.IsActive.ToString().ToLower()">
+                                            <i class="bi bi-pencil-square me-1"></i> Edit
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr>
+                                <td colspan="6" class="text-center py-5 text-muted">
+                                    <i class="bi bi-inbox fs-2 d-block mb-3"></i>
+                                    No menu items found.
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Item Modal -->
+<div class="modal fade" id="editItemModal" tabindex="-1" aria-labelledby="editItemModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post" asp-page-handler="UpdateItem">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="editItemModalLabel">Edit Menu Item</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <input type="hidden" name="editItemId" id="modalEditItemId" />
+
+                    <h4 id="modalItemName" class="text-primary mb-4 fw-bold">Item Name</h4>
+
+                    <div class="mb-3">
+                        <label for="modalEditPrice" class="form-label fw-bold text-muted text-uppercase" style="font-size: 0.85rem;">Price ($)</label>
+                        <div class="input-group">
+                            <span class="input-group-text bg-light"><i class="bi bi-currency-dollar"></i></span>
+                            <input type="number" step="0.01" min="0" class="form-control fs-5" id="modalEditPrice" name="editPrice" required />
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="modalEditStock" class="form-label fw-bold text-muted text-uppercase" style="font-size: 0.85rem;">Current Stock</label>
+                        <div class="input-group">
+                            <span class="input-group-text bg-light"><i class="bi bi-boxes"></i></span>
+                            <input type="number" min="0" step="1" class="form-control fs-5" id="modalEditStock" name="editStock" required />
+                        </div>
+                    </div>
+
+                    <div class="form-check form-switch fs-5">
+                        <input class="form-check-input" type="checkbox" role="switch" id="modalEditIsActive" name="editIsActive" value="true">
+                        <label class="form-check-label" for="modalEditIsActive">Is Active (Visible to Customers)</label>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-0">
+                    <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-bold">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const editButtons = document.querySelectorAll('.btn-edit-item');
+            
+            editButtons.forEach(btn => {
+                btn.addEventListener('click', function() {
+                    const id = this.getAttribute('data-id');
+                    const name = this.getAttribute('data-name');
+                    const price = this.getAttribute('data-price');
+                    const stock = this.getAttribute('data-stock');
+                    const isActive = this.getAttribute('data-isactive') === 'true';
+
+                    document.getElementById('modalEditItemId').value = id;
+                    document.getElementById('modalItemName').textContent = name;
+                    document.getElementById('modalEditPrice').value = parseFloat(price).toFixed(2);
+                    document.getElementById('modalEditStock').value = stock;
+                    document.getElementById('modalEditIsActive').checked = isActive;
+                });
+            });
+        });
+    </script>
+}
