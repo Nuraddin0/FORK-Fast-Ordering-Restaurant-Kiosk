@@ -111,13 +111,16 @@ namespace FORK.Pages
             // 2. Calculate GrandTotal
             var grandTotal = cartItems.Sum(item => item.Price * item.Quantity);
 
+            // Calculate dynamic wait time based on current kitchen load
+            int estimatedWait = _orderRepository.CalculateEstimatedWaitTime();
+
             // 3. Create new Order record
             var newOrder = new Order
             {
                 OrderTimestamp = DateTime.UtcNow,
                 TotalAmount = grandTotal,
                 CurrentState = "Pending",
-                EstimatedWaitTime = 15 // Set an arbitrary wait time for now
+                EstimatedWaitTime = estimatedWait
             };
 
             // 4. Map CartItems to OrderDetails

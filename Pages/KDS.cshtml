@@ -26,7 +26,7 @@
         <h1 class="fw-bold m-0"><i class="bi bi-display me-2"></i>Kitchen Display System</h1>
         <div>
             <span class="badge bg-secondary fs-6 me-3" id="lastUpdatedBadge">Last Updated: Just now</span>
-            <a href="/Index" class="btn btn-outline-light btn-sm"><i class="bi bi-arrow-left"></i> Exit KDS</a>
+            <a href="/Manager/Logout" class="btn btn-outline-light btn-sm"><i class="bi bi-arrow-left"></i> Exit KDS</a>
         </div>
     </div>
 
@@ -149,6 +149,9 @@
                 if(pendingCount === 0) pendingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No pending orders.</p></div>';
                 if(preparingCount === 0) preparingBoard.innerHTML = '<div class="col-12 text-center py-4 text-muted"><p>No preparing orders.</p></div>';
 
+                // Immediately update timers to prevent 00:00 flicker
+                updateTimers();
+
                 // Attach click handlers to the new buttons
                 document.querySelectorAll('.btn-status-change').forEach(btn => {
                     btn.addEventListener('click', function() {
@@ -184,30 +187,23 @@
             // Polling every 5 seconds
             setInterval(fetchActiveOrders, 5000);
 
-            // Timer update every 1 second
-            setInterval(() => {
-                const now = new Date();
+            function updateTimers() {
                 document.querySelectorAll('.elapsed-time').forEach(el => {
                     const timestampStr = el.getAttribute('data-timestamp');
                     if (timestampStr) {
-                        // Ensure we treat the stored timestamp as UTC (SQL default SYSUTCDATETIME) if timezone isn't present
-                        let ts = timestampStr;
-                        if (!ts.endsWith('Z') && ts.indexOf('+') === -1) {
-                            ts += 'Z';
-                        }
-                        const orderTime = new Date(ts);
-                        const diffMs = now - orderTime;
+                        const orderTime = new Date(timestampStr);
+                        let diffSeconds = Math.floor((new Date() - orderTime) / 1000);
+                        if (diffSeconds < 0) diffSeconds = 0; // Prevent UI bug if clocks are slightly off
 
-                        // Just in case time sync creates slight negative diffs
-                        if (diffMs >= 0) {
-                            const totalSeconds = Math.floor(diffMs / 1000);
-                            const m = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
-                            const s = (totalSeconds % 60).toString().padStart(2, '0');
-                            el.innerHTML = `<i class="bi bi-clock"></i> ${m}:${s}`;
-                        }
+                        const m = Math.floor(diffSeconds / 60).toString().padStart(2, '0');
+                        const s = (diffSeconds % 60).toString().padStart(2, '0');
+                        el.innerHTML = `<i class="bi bi-clock"></i> ${m}:${s}`;
                     }
                 });
-            }, 1000);
+            }
+
+            // Timer update every 1 second
+            setInterval(updateTimers, 1000);
         });
     </script>
 </body>

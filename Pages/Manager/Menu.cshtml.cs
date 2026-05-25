@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using FORK.Models;
@@ -6,6 +7,7 @@ using FORK.Repositories;
 
 namespace FORK.Pages.Manager
 {
+    [Authorize(Roles = "Manager")]
     public class MenuModel : PageModel
     {
         private readonly MenuItemRepository _menuItemRepository;

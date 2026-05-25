@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using FORK.Repositories;
 using FORK.Models;
 
 namespace FORK.Pages.Manager
 {
+    [Authorize(Roles = "Manager")]
     public class IndexModel : PageModel
     {
         private readonly OrderRepository _orderRepository;
