@@ -10,9 +10,9 @@ namespace FORK.Pages.Manager
     [Authorize(Roles = "Manager")]
     public class MenuModel : PageModel
     {
-        private readonly MenuItemRepository _menuItemRepository;
+        private readonly IMenuItemRepository _menuItemRepository;
 
-        public MenuModel(MenuItemRepository menuItemRepository)
+        public MenuModel(IMenuItemRepository menuItemRepository)
         {
             _menuItemRepository = menuItemRepository;
         }

@@ -1,317 +1,338 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using FORK.Models;
 
 namespace FORK.Repositories
 {
-    public class OrderRepository
+    public class OrderRepository : IOrderRepository
     {
         private readonly string _connectionString;
+        private readonly ILogger<OrderRepository> _logger;
 
-        public OrderRepository(IConfiguration configuration)
+        public OrderRepository(IConfiguration configuration, ILogger<OrderRepository> logger)
         {
             _connectionString = configuration.GetConnectionString("DefaultConnection") 
                 ?? throw new ArgumentNullException(nameof(configuration), "Connection string is missing.");
+            _logger = logger;
         }
-
-        public void PlaceOrder(Order newOrder, List<OrderDetail> orderDetails)
+#region Place Order Transaction Focus
+        public async Task PlaceOrder(Order newOrder, List<OrderDetail> orderDetails)
         {
+            _logger.LogInformation("Attempting to place a new order with {ItemCount} items. Total Amount: {TotalAmount}", orderDetails.Count, newOrder.TotalAmount);
+
             using (var connection = new SqlConnection(_connectionString))
             {
-                connection.Open();
+                await connection.OpenAsync();
 
-                // Start ACID transaction
-                using (var transaction = connection.BeginTransaction())
+                var sqlBuilder = new System.Text.StringBuilder();
+                sqlBuilder.AppendLine("BEGIN TRY");
+                sqlBuilder.AppendLine("    BEGIN TRANSACTION;");
+
+                for (int i = 0; i < orderDetails.Count; i++)
                 {
+                    sqlBuilder.AppendLine($"    DECLARE @stock_{i} INT;");
+                    sqlBuilder.AppendLine($"    SELECT @stock_{i} = CurrentStockQuantity FROM MenuItems WITH (UPDLOCK) WHERE MenuItemID = @MenuItemID_{i};");
+                    sqlBuilder.AppendLine($"    IF @stock_{i} < @Quantity_{i}");
+                    sqlBuilder.AppendLine("    BEGIN");
+                    sqlBuilder.AppendLine($"        ROLLBACK TRANSACTION;");
+                    sqlBuilder.AppendLine($"        THROW 51000, 'Sorry, one of the items is out of stock.', 1;");
+                    sqlBuilder.AppendLine("    END");
+                    sqlBuilder.AppendLine($"    UPDATE MenuItems SET CurrentStockQuantity = CurrentStockQuantity - @Quantity_{i} WHERE MenuItemID = @MenuItemID_{i};");
+                }
+
+                sqlBuilder.AppendLine("    INSERT INTO Orders (OrderTimestamp, TotalAmount, CurrentState, EstimatedWaitTime)");
+                sqlBuilder.AppendLine("    VALUES (GETDATE(), @TotalAmount, @CurrentState, @EstimatedWaitTime);");
+                sqlBuilder.AppendLine("    SET @NewOrderOutputId = SCOPE_IDENTITY();");
+
+                for (int i = 0; i < orderDetails.Count; i++)
+                {
+                    sqlBuilder.AppendLine("    INSERT INTO OrderDetails (OrderID, MenuItemID, Quantity, UnitSnapshotPrice, CustomizationFlags)");
+                    sqlBuilder.AppendLine($"    VALUES (@NewOrderOutputId, @MenuItemID_{i}, @Quantity_{i}, @UnitSnapshotPrice_{i}, @CustomizationFlags_{i});");
+                }
+
+                sqlBuilder.AppendLine("    COMMIT TRANSACTION;");
+                sqlBuilder.AppendLine("END TRY");
+                sqlBuilder.AppendLine("BEGIN CATCH");
+                sqlBuilder.AppendLine("    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;");
+                sqlBuilder.AppendLine("    THROW;");
+                sqlBuilder.AppendLine("END CATCH");
+
+                using (var command = new SqlCommand(sqlBuilder.ToString(), connection))
+                {
+                    command.Parameters.AddWithValue("@TotalAmount", newOrder.TotalAmount);
+                    command.Parameters.AddWithValue("@CurrentState", string.IsNullOrEmpty(newOrder.CurrentState) ? "Pending" : newOrder.CurrentState);
+                    command.Parameters.AddWithValue("@EstimatedWaitTime", (object)newOrder.EstimatedWaitTime ?? DBNull.Value);
+
+                    var outputIdParam = new SqlParameter("@NewOrderOutputId", System.Data.SqlDbType.Int)
+                    {
+                        Direction = System.Data.ParameterDirection.Output
+                    };
+                    command.Parameters.Add(outputIdParam);
+
+                    for (int i = 0; i < orderDetails.Count; i++)
+                    {
+                        command.Parameters.AddWithValue($"@MenuItemID_{i}", orderDetails[i].MenuItemID);
+                        command.Parameters.AddWithValue($"@Quantity_{i}", orderDetails[i].Quantity);
+                        command.Parameters.AddWithValue($"@UnitSnapshotPrice_{i}", orderDetails[i].UnitSnapshotPrice);
+                        command.Parameters.AddWithValue($"@CustomizationFlags_{i}", (object)orderDetails[i].CustomizationFlags ?? DBNull.Value);
+                    }
+
                     try
                     {
-                        // 1. INSERT the Order record and retrieve the new generated ID
-                        string insertOrderQuery = @"
-                            INSERT INTO Orders (OrderTimestamp, TotalAmount, CurrentState, EstimatedWaitTime)
-                            OUTPUT INSERTED.OrderID
-                            VALUES (GETDATE(), @TotalAmount, @CurrentState, @EstimatedWaitTime);";
+                        await command.ExecuteNonQueryAsync();
+                        newOrder.OrderID = (int)command.Parameters["@NewOrderOutputId"].Value;
 
-                        using (var orderCommand = new SqlCommand(insertOrderQuery, connection, transaction))
+                        foreach (var detail in orderDetails)
                         {
-                            orderCommand.Parameters.AddWithValue("@TotalAmount", newOrder.TotalAmount);
-                            orderCommand.Parameters.AddWithValue("@CurrentState", string.IsNullOrEmpty(newOrder.CurrentState) ? "Pending" : newOrder.CurrentState);
-                            orderCommand.Parameters.AddWithValue("@EstimatedWaitTime", (object)newOrder.EstimatedWaitTime ?? DBNull.Value);
-
-                            // Retrieve the output inserted ID
-                            int newOrderId = (int)orderCommand.ExecuteScalar();
-                            newOrder.OrderID = newOrderId;
+                            detail.OrderID = newOrder.OrderID;
                         }
 
-                        // Prepare queries for order details and stock deductions
-                        string insertDetailQuery = @"
-                            INSERT INTO OrderDetails (OrderID, MenuItemID, Quantity, UnitSnapshotPrice, CustomizationFlags) 
-                            VALUES (@OrderID, @MenuItemID, @Quantity, @UnitSnapshotPrice, @CustomizationFlags);";
-
-                        string updateStockQuery = @"
-                            UPDATE MenuItems 
-                            SET CurrentStockQuantity = CurrentStockQuantity - @Quantity 
-                            WHERE MenuItemID = @MenuItemID;";
-
-                        using (var detailCommand = new SqlCommand(insertDetailQuery, connection, transaction))
-                        using (var stockCommand = new SqlCommand(updateStockQuery, connection, transaction))
-                        {
-                            // Add parameterized arguments explicitly once to be reused in the loop
-                            detailCommand.Parameters.Add("@OrderID", System.Data.SqlDbType.Int);
-                            detailCommand.Parameters.Add("@MenuItemID", System.Data.SqlDbType.Int);
-                            detailCommand.Parameters.Add("@Quantity", System.Data.SqlDbType.Int);
-                            detailCommand.Parameters.Add("@UnitSnapshotPrice", System.Data.SqlDbType.Decimal);
-                            detailCommand.Parameters.Add("@CustomizationFlags", System.Data.SqlDbType.NVarChar, 255);
-
-                            stockCommand.Parameters.Add("@Quantity", System.Data.SqlDbType.Int);
-                            stockCommand.Parameters.Add("@MenuItemID", System.Data.SqlDbType.Int);
-
-                            // 2. Loop through orderDetails
-                            foreach (var detail in orderDetails)
-                            {
-                                detail.OrderID = newOrder.OrderID;
-
-                                // a. INSERT the OrderDetail record
-                                detailCommand.Parameters["@OrderID"].Value = detail.OrderID;
-                                detailCommand.Parameters["@MenuItemID"].Value = detail.MenuItemID;
-                                detailCommand.Parameters["@Quantity"].Value = detail.Quantity;
-                                detailCommand.Parameters["@UnitSnapshotPrice"].Value = detail.UnitSnapshotPrice;
-                                detailCommand.Parameters["@CustomizationFlags"].Value = (object)detail.CustomizationFlags ?? DBNull.Value;
-                                
-                                detailCommand.ExecuteNonQuery();
-
-                                // b. UPDATE the MenuItems table to deduct the Quantity
-                                stockCommand.Parameters["@Quantity"].Value = detail.Quantity;
-                                stockCommand.Parameters["@MenuItemID"].Value = detail.MenuItemID;
-                                
-                                stockCommand.ExecuteNonQuery();
-                            }
-                        }
-
-                        // 3. Commit the transaction if we succeed all operations
-                        transaction.Commit();
+                        _logger.LogInformation("Order successfully placed. OrderID: {OrderID}", newOrder.OrderID);
                     }
-                    catch (Exception)
+                    catch (SqlException ex)
                     {
-                        // Rollback transaction if ANY step fails (including SQL constraint errors)
-                        transaction.Rollback();
-                        throw; 
+                        _logger.LogError(ex, "A database error occurred while placing the order.");
+                        throw new System.Exception("Sorry, one of the items is out of stock.", ex);
                     }
                 }
             }
         }
-            public List<Order> GetActiveOrders()
+#endregion
+        public List<Order> GetActiveOrders()
+        {
+            var dict = new Dictionary<int, Order>();
+
+            using (var connection = new SqlConnection(_connectionString))
             {
-                var dict = new Dictionary<int, Order>();
+                string query = @"
+                    SELECT o.OrderID, o.OrderTimestamp, o.TotalAmount, o.CurrentState, o.EstimatedWaitTime,
+                           od.OrderDetailID, od.MenuItemID, od.Quantity, od.UnitSnapshotPrice, od.CustomizationFlags,
+                           m.Name AS ItemName
+                    FROM Orders o
+                    INNER JOIN OrderDetails od ON o.OrderID = od.OrderID
+                    INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
+                    WHERE o.CurrentState IN ('Pending', 'Preparing')
+                    ORDER BY o.OrderTimestamp ASC";
 
-                using (var connection = new SqlConnection(_connectionString))
+                using (var command = new SqlCommand(query, connection))
                 {
-                    string query = @"
-                        SELECT o.OrderID, o.OrderTimestamp, o.TotalAmount, o.CurrentState, o.EstimatedWaitTime,
-                               od.OrderDetailID, od.MenuItemID, od.Quantity, od.UnitSnapshotPrice, od.CustomizationFlags,
-                               m.Name AS ItemName
-                        FROM Orders o
-                        INNER JOIN OrderDetails od ON o.OrderID = od.OrderID
-                        INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
-                        WHERE o.CurrentState IN ('Pending', 'Preparing')
-                        ORDER BY o.OrderTimestamp ASC";
-
-                    using (var command = new SqlCommand(query, connection))
+                    connection.Open();
+                    using (var reader = command.ExecuteReader())
                     {
-                        connection.Open();
-                        using (var reader = command.ExecuteReader())
+                        while (reader.Read())
                         {
-                            while (reader.Read())
+                            int orderId = reader.GetInt32(reader.GetOrdinal("OrderID"));
+
+                            if (!dict.TryGetValue(orderId, out var order))
                             {
-                                int orderId = reader.GetInt32(reader.GetOrdinal("OrderID"));
-
-                                if (!dict.TryGetValue(orderId, out var order))
+                                order = new Order
                                 {
-                                    order = new Order
-                                    {
-                                        OrderID = orderId,
-                                        OrderTimestamp = reader.GetDateTime(reader.GetOrdinal("OrderTimestamp")),
-                                        TotalAmount = reader.GetDecimal(reader.GetOrdinal("TotalAmount")),
-                                        CurrentState = reader.GetString(reader.GetOrdinal("CurrentState")),
-                                        EstimatedWaitTime = reader.IsDBNull(reader.GetOrdinal("EstimatedWaitTime")) ? null : reader.GetInt32(reader.GetOrdinal("EstimatedWaitTime"))
-                                    };
-                                    dict.Add(orderId, order);
-                                }
-
-                                var detail = new OrderDetail
-                                {
-                                    OrderDetailID = reader.GetInt32(reader.GetOrdinal("OrderDetailID")),
                                     OrderID = orderId,
-                                    MenuItemID = reader.GetInt32(reader.GetOrdinal("MenuItemID")),
-                                    Quantity = reader.GetInt32(reader.GetOrdinal("Quantity")),
-                                    UnitSnapshotPrice = reader.GetDecimal(reader.GetOrdinal("UnitSnapshotPrice")),
-                                    CustomizationFlags = reader.IsDBNull(reader.GetOrdinal("CustomizationFlags")) ? null : reader.GetString(reader.GetOrdinal("CustomizationFlags")),
-                                    ItemName = reader.GetString(reader.GetOrdinal("ItemName"))
+                                    OrderTimestamp = reader.GetDateTime(reader.GetOrdinal("OrderTimestamp")),
+                                    TotalAmount = reader.GetDecimal(reader.GetOrdinal("TotalAmount")),
+                                    CurrentState = reader.GetString(reader.GetOrdinal("CurrentState")),
+                                    EstimatedWaitTime = reader.IsDBNull(reader.GetOrdinal("EstimatedWaitTime")) ? null : reader.GetInt32(reader.GetOrdinal("EstimatedWaitTime"))
                                 };
-
-                                order.Details.Add(detail);
+                                dict.Add(orderId, order);
                             }
+
+                            var detail = new OrderDetail
+                            {
+                                OrderDetailID = reader.GetInt32(reader.GetOrdinal("OrderDetailID")),
+                                OrderID = orderId,
+                                MenuItemID = reader.GetInt32(reader.GetOrdinal("MenuItemID")),
+                                Quantity = reader.GetInt32(reader.GetOrdinal("Quantity")),
+                                UnitSnapshotPrice = reader.GetDecimal(reader.GetOrdinal("UnitSnapshotPrice")),
+                                CustomizationFlags = reader.IsDBNull(reader.GetOrdinal("CustomizationFlags")) ? null : reader.GetString(reader.GetOrdinal("CustomizationFlags")),
+                                ItemName = reader.GetString(reader.GetOrdinal("ItemName"))
+                            };
+
+                            order.Details.Add(detail);
+                        }
+                    }
+                }
+            }
+
+            return new List<Order>(dict.Values);
+        }
+
+                public void UpdateOrderStatus(int orderId, string newState)
+                {
+                    using (var connection = new SqlConnection(_connectionString))
+                    {
+                        string query = "UPDATE Orders SET CurrentState = @State WHERE OrderID = @OrderID";
+
+                        // Task 2: Log the start time if transitioning to 'Preparing'
+                        if (newState == "Preparing")
+                        {
+                            query = "UPDATE Orders SET CurrentState = @State, PreparingStartedAt = GETDATE() WHERE OrderID = @OrderID";
+                        }
+
+                        using (var command = new SqlCommand(query, connection))
+                        {
+                            command.Parameters.AddWithValue("@State", newState);
+                            command.Parameters.AddWithValue("@OrderID", orderId);
+                            connection.Open();
+                            command.ExecuteNonQuery();
                         }
                     }
                 }
 
-                return new List<Order>(dict.Values);
-            }
-
-                    public void UpdateOrderStatus(int orderId, string newState)
-                    {
-                        using (var connection = new SqlConnection(_connectionString))
+                        public int CalculateEstimatedWaitTime(List<CartItem> incomingCart = null)
                         {
-                            string query = "UPDATE Orders SET CurrentState = @State WHERE OrderID = @OrderID";
+                            double totalWaitTime = 0.0;
+                            double baseTime = 2.0;
 
-                            // Task 2: Log the start time if transitioning to 'Preparing'
-                            if (newState == "Preparing")
+                            using (var connection = new SqlConnection(_connectionString))
                             {
-                                query = "UPDATE Orders SET CurrentState = @State, PreparingStartedAt = GETDATE() WHERE OrderID = @OrderID";
-                            }
+                                string query = @"
+                                    SELECT 
+                                        o.OrderID, o.CurrentState, o.PreparingStartedAt, 
+                                        m.CategoryID, od.Quantity
+                                    FROM Orders o
+                                    INNER JOIN OrderDetails od ON o.OrderID = od.OrderID
+                                    INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
+                                    WHERE o.CurrentState IN ('Pending', 'Preparing')";
 
-                            using (var command = new SqlCommand(query, connection))
-                            {
-                                command.Parameters.AddWithValue("@State", newState);
-                                command.Parameters.AddWithValue("@OrderID", orderId);
-                                connection.Open();
-                                command.ExecuteNonQuery();
-                            }
-                        }
-                    }
+                                var orderLoads = new Dictionary<int, (string State, DateTime? StartedAt, double Load)>();
 
-                            public int CalculateEstimatedWaitTime()
-                            {
-                                double totalWaitTime = 0.0;
-                                double baseTime = 2.0;
-
-                                using (var connection = new SqlConnection(_connectionString))
+                                using (var command = new SqlCommand(query, connection))
                                 {
-                                    string query = @"
-                                        SELECT 
-                                            o.OrderID, o.CurrentState, o.PreparingStartedAt, 
-                                            m.CategoryID, od.Quantity
-                                        FROM Orders o
-                                        INNER JOIN OrderDetails od ON o.OrderID = od.OrderID
-                                        INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
-                                        WHERE o.CurrentState IN ('Pending', 'Preparing')";
-
-                                    var orderLoads = new Dictionary<int, (string State, DateTime? StartedAt, double Load)>();
-
-                                    using (var command = new SqlCommand(query, connection))
+                                    connection.Open();
+                                    using (var reader = command.ExecuteReader())
                                     {
-                                        connection.Open();
-                                        using (var reader = command.ExecuteReader())
+                                        while (reader.Read())
                                         {
-                                            while (reader.Read())
+                                            int orderId = reader.GetInt32(reader.GetOrdinal("OrderID"));
+                                            string state = reader.GetString(reader.GetOrdinal("CurrentState"));
+                                            DateTime? startedAt = reader.IsDBNull(reader.GetOrdinal("PreparingStartedAt")) 
+                                                ? (DateTime?)null 
+                                                : reader.GetDateTime(reader.GetOrdinal("PreparingStartedAt"));
+                                            int categoryId = reader.GetInt32(reader.GetOrdinal("CategoryID"));
+                                            int quantity = reader.GetInt32(reader.GetOrdinal("Quantity"));
+
+                                            if (!orderLoads.ContainsKey(orderId))
                                             {
-                                                int orderId = reader.GetInt32(reader.GetOrdinal("OrderID"));
-                                                string state = reader.GetString(reader.GetOrdinal("CurrentState"));
-                                                DateTime? startedAt = reader.IsDBNull(reader.GetOrdinal("PreparingStartedAt")) 
-                                                    ? (DateTime?)null 
-                                                    : reader.GetDateTime(reader.GetOrdinal("PreparingStartedAt"));
-                                                int categoryId = reader.GetInt32(reader.GetOrdinal("CategoryID"));
-                                                int quantity = reader.GetInt32(reader.GetOrdinal("Quantity"));
-
-                                                if (!orderLoads.ContainsKey(orderId))
-                                                {
-                                                    orderLoads[orderId] = (state, startedAt, 0.0);
-                                                }
-
-                                                // Update the theoretical load for this order based on category rules
-                                                double currentLoad = orderLoads[orderId].Load;
-                                                if (categoryId == 1) currentLoad += (quantity * 1.5);
-                                                else if (categoryId == 2) currentLoad += (quantity * 0.5);
-
-                                                orderLoads[orderId] = (state, startedAt, currentLoad);
+                                                orderLoads[orderId] = (state, startedAt, 0.0);
                                             }
-                                        }
-                                    }
 
-                                    DateTime now = DateTime.Now;
+                                            // Update the theoretical load for this order based on category rules
+                                            double currentLoad = orderLoads[orderId].Load;
+                                            if (categoryId == 1) currentLoad += (quantity * 1.5);
+                                            else if (categoryId == 2) currentLoad += (quantity * 0.5);
 
-                                    foreach (var kvp in orderLoads)
-                                    {
-                                        var data = kvp.Value;
-                                        if (data.State == "Pending")
-                                        {
-                                            totalWaitTime += data.Load;
-                                        }
-                                        else if (data.State == "Preparing")
-                                        {
-                                            if (data.StartedAt.HasValue)
-                                            {
-                                                double elapsedMinutes = (now - data.StartedAt.Value).TotalMinutes;
-                                                // Time decay mechanism: Reduce expected wait time based on time spent in kitchen
-                                                double remainingTime = Math.Max(0.0, data.Load - elapsedMinutes);
-                                                totalWaitTime += remainingTime;
-                                            }
-                                            else
-                                            {
-                                                // Fallback if PreparingStartedAt was not recorded
-                                                totalWaitTime += data.Load; 
-                                            }
+                                            orderLoads[orderId] = (state, startedAt, currentLoad);
                                         }
                                     }
                                 }
 
-                                return (int)Math.Ceiling(totalWaitTime + baseTime);
+                                DateTime now = DateTime.Now;
+
+                                foreach (var kvp in orderLoads)
+                                {
+                                    var data = kvp.Value;
+                                    if (data.State == "Pending")
+                                    {
+                                        totalWaitTime += data.Load;
+                                    }
+                                    else if (data.State == "Preparing")
+                                    {
+                                        if (data.StartedAt.HasValue)
+                                        {
+                                            double elapsedMinutes = (now - data.StartedAt.Value).TotalMinutes;
+                                            // Time decay mechanism: Reduce expected wait time based on time spent in kitchen
+                                            double remainingTime = Math.Max(0.0, data.Load - elapsedMinutes);
+                                            totalWaitTime += remainingTime;
+                                        }
+                                        else
+                                        {
+                                            // Fallback if PreparingStartedAt was not recorded
+                                            totalWaitTime += data.Load; 
+                                        }
+                                    }
+                                }
                             }
 
-                            public DashboardStats GetDashboardStats()
+                            // 2. Add current incoming order load
+                            if(incomingCart != null)
                             {
-                                var stats = new DashboardStats();
-
                                 using (var connection = new SqlConnection(_connectionString))
                                 {
                                     connection.Open();
-
-                                    // 1) & 2) TotalRevenue and TotalOrders
-                                    string statsQuery = @"
-                                        SELECT ISNULL(SUM(TotalAmount), 0) AS Revenue, COUNT(OrderID) AS OrderCount
-                                        FROM Orders
-                                        WHERE CAST(OrderTimestamp AS DATE) = CAST(GETDATE() AS DATE) 
-                                        AND CurrentState IN ('Pending', 'Preparing', 'Completed', 'Ready')";
-
-                                    using (var command = new SqlCommand(statsQuery, connection))
+                                    foreach(var cartItem in incomingCart)
                                     {
-                                        using (var reader = command.ExecuteReader())
+                                        var cmd = new SqlCommand("SELECT CategoryID FROM MenuItems WHERE MenuItemID = @id", connection);
+                                        cmd.Parameters.AddWithValue("@id", cartItem.MenuItemID);
+                                        var categoryId = (int?)cmd.ExecuteScalar();
+                                        if(categoryId.HasValue)
                                         {
-                                            if (reader.Read())
-                                            {
-                                                stats.TotalRevenue = reader.GetDecimal(reader.GetOrdinal("Revenue"));
-                                                stats.TotalOrders = reader.GetInt32(reader.GetOrdinal("OrderCount"));
-                                            }
+                                            if (categoryId.Value == 1) totalWaitTime += (cartItem.Quantity * 1.5);
+                                            else if (categoryId.Value == 2) totalWaitTime += (cartItem.Quantity * 0.5);
                                         }
                                     }
+                                }
+                            }
 
-                                    // 3) Top 3 Selling Items
-                                    string topProductsQuery = @"
-                                        SELECT TOP 3 m.Name, SUM(od.Quantity) AS TotalQty
-                                        FROM OrderDetails od
-                                        INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
-                                        GROUP BY m.Name
-                                        ORDER BY SUM(od.Quantity) DESC";
+                            return (int)Math.Ceiling(totalWaitTime + baseTime);
+                        }
 
-                                    using (var command = new SqlCommand(topProductsQuery, connection))
+                        public DashboardStats GetDashboardStats()
+                        {
+                            var stats = new DashboardStats();
+
+                            using (var connection = new SqlConnection(_connectionString))
+                            {
+                                connection.Open();
+
+                                // 1) & 2) TotalRevenue and TotalOrders
+                                string statsQuery = @"
+                                    SELECT ISNULL(SUM(TotalAmount), 0) AS Revenue, COUNT(OrderID) AS OrderCount
+                                    FROM Orders
+                                    WHERE CAST(OrderTimestamp AS DATE) = CAST(GETDATE() AS DATE) 
+                                    AND CurrentState IN ('Pending', 'Preparing', 'Completed', 'Ready')";
+
+                                using (var command = new SqlCommand(statsQuery, connection))
+                                {
+                                    using (var reader = command.ExecuteReader())
                                     {
-                                        using (var reader = command.ExecuteReader())
+                                        if (reader.Read())
                                         {
-                                            while (reader.Read())
-                                            {
-                                                stats.TopProducts.Add(new TopProduct
-                                                {
-                                                    Name = reader.GetString(reader.GetOrdinal("Name")),
-                                                    TotalQty = reader.GetInt32(reader.GetOrdinal("TotalQty"))
-                                                });
-                                            }
+                                            stats.TotalRevenue = reader.GetDecimal(reader.GetOrdinal("Revenue"));
+                                            stats.TotalOrders = reader.GetInt32(reader.GetOrdinal("OrderCount"));
                                         }
                                     }
                                 }
 
-                                return stats;
+                                // 3) Top 3 Selling Items
+                                string topProductsQuery = @"
+                                    SELECT TOP 3 m.Name, SUM(od.Quantity) AS TotalQty
+                                    FROM OrderDetails od
+                                    INNER JOIN MenuItems m ON od.MenuItemID = m.MenuItemID
+                                    GROUP BY m.Name
+                                    ORDER BY SUM(od.Quantity) DESC";
+
+                                using (var command = new SqlCommand(topProductsQuery, connection))
+                                {
+                                    using (var reader = command.ExecuteReader())
+                                    {
+                                        while (reader.Read())
+                                        {
+                                            stats.TopProducts.Add(new TopProduct
+                                            {
+                                                Name = reader.GetString(reader.GetOrdinal("Name")),
+                                                TotalQty = reader.GetInt32(reader.GetOrdinal("TotalQty"))
+                                            });
+                                        }
+                                    }
+                                }
                             }
+
+                            return stats;
+                        }
 
         public Order GetOrderById(int orderId)
         {
@@ -367,5 +388,5 @@ namespace FORK.Repositories
             }
             return order;
         }
-                        }
-                    }
+    }
+}

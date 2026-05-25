@@ -7,9 +7,9 @@ namespace FORK.Pages
 {
     public class SuccessModel : PageModel
     {
-        private readonly OrderRepository _orderRepository;
+        private readonly IOrderRepository _orderRepository;
 
-        public SuccessModel(OrderRepository orderRepository)
+        public SuccessModel(IOrderRepository orderRepository)
         {
             _orderRepository = orderRepository;
         }

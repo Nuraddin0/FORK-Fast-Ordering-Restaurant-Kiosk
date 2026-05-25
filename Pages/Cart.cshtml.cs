@@ -3,26 +3,30 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using FORK.Models;
 using FORK.Repositories;
 using FORK.Services;
+using FORK.Hubs;
 
 namespace FORK.Pages
 {
     public class CartModel : PageModel
     {
-        private readonly OrderRepository _orderRepository;
-        private readonly MenuItemRepository _menuItemRepository;
+        private readonly IOrderRepository _orderRepository;
+        private readonly IMenuItemRepository _menuItemRepository;
         private readonly IMLRecommendationService _mlService;
+        private readonly IHubContext<OrderHub> _hubContext;
 
-        public CartModel(OrderRepository orderRepository, MenuItemRepository menuItemRepository, IMLRecommendationService mlService)
+        public CartModel(IOrderRepository orderRepository, IMenuItemRepository menuItemRepository, IMLRecommendationService mlService, IHubContext<OrderHub> hubContext)
         {
             _orderRepository = orderRepository;
             _menuItemRepository = menuItemRepository;
             _mlService = mlService;
+            _hubContext = hubContext;
         }
 
         public List<CartItem> CartItems { get; set; } = new List<CartItem>();
@@ -43,13 +47,23 @@ namespace FORK.Pages
                 GrandTotal = CartItems.Sum(item => item.Price * item.Quantity);
             }
 
-            // Extract IDs for ML Recommendation matching
-            var cartItemIds = CartItems.Select(c => c.MenuItemID).ToList();
-
-            // Get recommendations
-            RecommendedItems = await _mlService.GetRecommendationsAsync(cartItemIds);
-
+            // Removed ML call to prevent blocking UI on cart open
             return Page();
+        }
+
+        public async Task<IActionResult> OnGetRecommendationsAsync()
+        {
+            var cartJson = HttpContext.Session.GetString("Cart");
+            var items = new List<CartItem>();
+            if (!string.IsNullOrEmpty(cartJson))
+            {
+                items = JsonSerializer.Deserialize<List<CartItem>>(cartJson) ?? new List<CartItem>();
+            }
+
+            var cartItemIds = items.Select(c => c.MenuItemID).ToList();
+            var recommendations = await _mlService.GetRecommendationsAsync(cartItemIds);
+
+            return new JsonResult(recommendations);
         }
 
         public IActionResult OnPostAddToCart(int menuItemId)
@@ -93,7 +107,7 @@ namespace FORK.Pages
             return RedirectToPage();
         }
 
-        public IActionResult OnPostCheckout()
+        public async Task<IActionResult> OnPostCheckoutAsync()
         {
             // 1. Read "Cart" from HttpContext.Session
             var cartJson = HttpContext.Session.GetString("Cart");
@@ -111,8 +125,8 @@ namespace FORK.Pages
             // 2. Calculate GrandTotal
             var grandTotal = cartItems.Sum(item => item.Price * item.Quantity);
 
-            // Calculate dynamic wait time based on current kitchen load
-            int estimatedWait = _orderRepository.CalculateEstimatedWaitTime();
+            // Calculate dynamic wait time based on current kitchen load and the newly requested items
+            int estimatedWait = _orderRepository.CalculateEstimatedWaitTime(cartItems);
 
             // 3. Create new Order record
             var newOrder = new Order
@@ -133,7 +147,10 @@ namespace FORK.Pages
             }).ToList();
 
             // 5. Execute ADO.NET Database Transaction
-            _orderRepository.PlaceOrder(newOrder, orderDetails);
+            await _orderRepository.PlaceOrder(newOrder, orderDetails);
+
+            // Notify KDS of the new active order
+            await _hubContext.Clients.All.SendAsync("ReceiveNewOrder");
 
             // 6. Clear the Session Cart
             HttpContext.Session.Remove("Cart");

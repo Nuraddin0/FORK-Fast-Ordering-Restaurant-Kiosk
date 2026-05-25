@@ -11,13 +11,13 @@ namespace FORK.Pages
 {
     public class IndexModel : PageModel
     {
-        private readonly MenuItemRepository _menuItemRepository;
+        private readonly IMenuItemRepository _menuItemRepository;
 
         // The property that will hold the menu items for the frontend to render
         public List<MenuItem> MenuItems { get; set; } = new();
 
 
-        public IndexModel(MenuItemRepository menuItemRepository)
+        public IndexModel(IMenuItemRepository menuItemRepository)
         {
             _menuItemRepository = menuItemRepository;
         }
@@ -90,8 +90,8 @@ namespace FORK.Pages
             var updatedCartJson = JsonSerializer.Serialize(cart);
             HttpContext.Session.SetString("Cart", updatedCartJson);
 
-            // 5. Redirect back to Index page
-            return RedirectToPage();
+            // 5. Provide Partial JSON payload detailing latest collection properties
+            return new JsonResult(new { success = true, currentSum = cart.Sum(c => c.Quantity) });
         }
     }
 }

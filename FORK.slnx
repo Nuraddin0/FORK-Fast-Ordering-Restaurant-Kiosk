@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="../FORK.Tests/FORK.Tests.csproj" Id="d2d6c10e-7818-4b82-a0c5-f422a1c217f0" />
   <Project Path="FORK.csproj" />
 </Solution>

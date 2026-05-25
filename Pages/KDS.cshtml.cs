@@ -9,9 +9,9 @@ namespace FORK.Pages
     [Authorize(Roles = "Manager,Kitchen")]
     public class KDSModel : PageModel
     {
-        private readonly OrderRepository _orderRepository;
+        private readonly IOrderRepository _orderRepository;
 
-        public KDSModel(OrderRepository orderRepository)
+        public KDSModel(IOrderRepository orderRepository)
         {
             _orderRepository = orderRepository;
         }

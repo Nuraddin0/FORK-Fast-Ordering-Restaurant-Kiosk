@@ -6,7 +6,7 @@ using FORK.Models;
 
 namespace FORK.Repositories
 {
-    public class MenuItemRepository
+    public class MenuItemRepository : IMenuItemRepository
     {
         private readonly string _connectionString;
 
