@@ -69,7 +69,11 @@ namespace FORK.Pages
         public IActionResult OnPostAddToCart(int menuItemId)
         {
             var item = _menuItemRepository.GetMenuItemById(menuItemId);
-            if (item == null) return RedirectToPage();
+            if (item == null)
+            {
+                if (Request.Headers["X-Requested-With"] == "Fetch") return new JsonResult(new { success = false });
+                return RedirectToPage();
+            }
 
             List<CartItem> cart = new List<CartItem>();
             var cartJson = HttpContext.Session.GetString("Cart");
@@ -82,6 +86,7 @@ namespace FORK.Pages
             if ((totalCurrentQuantityInCart + 1) > item.CurrentStockQuantity)
             {
                 // Ignoring error handling in cart add for recommendations to keep it simple
+                if (Request.Headers["X-Requested-With"] == "Fetch") return new JsonResult(new { success = false });
                 return RedirectToPage();
             }
 
@@ -104,6 +109,10 @@ namespace FORK.Pages
             }
 
             HttpContext.Session.SetString("Cart", JsonSerializer.Serialize(cart));
+            if (Request.Headers["X-Requested-With"] == "Fetch")
+            {
+                return new JsonResult(new { success = true });
+            }
             return RedirectToPage();
         }
 

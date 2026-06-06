@@ -70,6 +70,7 @@
                 </div>
 
                 <!-- Recommendation Section -->
+                @Html.AntiForgeryToken()
                 <div id="recommendations-container" class="mt-4 mb-5 pt-4 border-top" style="display: none;">
                     <h4 class="fw-bold mb-4">You might also like...</h4>
                     <div id="recommendations-grid" class="row row-cols-1 row-cols-sm-2 row-cols-md-3 g-4">
@@ -116,6 +117,45 @@
             lastCheckedCartState = currentCartState;
 
             fetchRecommendations();
+
+            const grid = document.getElementById("recommendations-grid");
+
+            // Use event delegation to intercept dynamically added forms
+            grid.addEventListener("submit", function (e) {
+                // Check if the submitted form is our AddToCart form
+                if (e.target && e.target.action && e.target.action.includes("AddToCart")) {
+                    e.preventDefault(); // Prevent standard page reload/post
+
+                    const form = e.target;
+                    const formData = new FormData(form);
+
+                    // 1. Dynamically read the Anti-Forgery Token from the DOM
+                    const tokenElement = document.querySelector('input[name="__RequestVerificationToken"]');
+                    const tokenValue = tokenElement ? tokenElement.value : '';
+
+                    // 2. Perform the fetch with the token inside the headers
+                    fetch(form.action, {
+                        method: 'POST',
+                        headers: {
+                            // ASP.NET Core looks for this header by default for CSRF validation
+                            "RequestVerificationToken": tokenValue,
+                            "X-Requested-With": "Fetch"
+                        },
+                        body: formData
+                    })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data && data.success) {
+                            window.location.reload(); 
+                        } else {
+                            console.error("Failed to add recommended item to cart.");
+                        }
+                    })
+                    .catch(err => {
+                        console.error("Error adding recommended item to cart:", err);
+                    });
+                }
+            });
         });
 
         function fetchRecommendations() {
